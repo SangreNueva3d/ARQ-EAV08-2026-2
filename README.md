@@ -359,8 +359,6 @@ Lo que ya mitiga parte de A02 y A07: BCrypt en el registro, el mismo mensaje de 
 
 Este sprint cierra la entrega. La planning termina aquí, y las correcciones también: en general se resolvieron los errores que venían del sprint 2, y no queda otra ronda. Algunas historias de usuario se omitieron por el límite de la entrega.
 
-El código de este sprint es el de BackendBank, traído a este repositorio. La conexión de Sonar no cambia: sigue siendo la que el sprint 2 deja documentada arriba. Lo que se agrega aquí responde a los lineamientos del sprint: refinamiento de APIs, contenedores y orquestación, observabilidad con Grafana y Prometheus, pruebas de integración y aseguramiento mediante tokens.
-
 ## Refinamiento de APIs
 
 Las operaciones de cuenta dejan de recibir el UUID del cliente en el cuerpo. La identidad sale del token de `POST /clientes/ingreso`. Crear una cuenta ya no pide `idCliente`. Consultar el saldo y bloquear piden solo la cuenta y el motivo. Actualizar un cliente y cambiar su estado tampoco envían `actualizadoPor`: el administrador viaja en `Authorization`.
