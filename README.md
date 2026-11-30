@@ -357,11 +357,7 @@ Lo que ya mitiga parte de A02 y A07: BCrypt en el registro, el mismo mensaje de 
 
 # Sprint 3
 
-Todavía no hay planning. Lo que sigue es la intención del sprint, no un compromiso cerrado de historias.
-
-- Corregir bugs que el Sonar de EAV08 ya muestra en `backendbank`. El punto de partida son los 2 issues de seguridad en severidad Blocker, y después los de confiabilidad y mantenibilidad. Cada corrección se demuestra volviendo a mirar ese análisis.
-- Definir en la planning 3 o 4 historias de usuario. Aún no están escritas.
-- Intentar un frontend hecho con IA para el demo, de modo que las APIs de este backend se puedan mostrar desde una pantalla y no solo con peticiones sueltas.
+Este sprint cierra la entrega. La planning termina aquí, y las correcciones también: en general se resolvieron los errores que venían del sprint 2, y no queda otra ronda. Algunas historias de usuario se omitieron por el límite de la entrega.
 
 El código de este sprint es el de BackendBank, traído a este repositorio. La conexión de Sonar no cambia: sigue siendo la que el sprint 2 deja documentada arriba. Lo que se agrega aquí responde a los lineamientos del sprint: refinamiento de APIs, contenedores y orquestación, observabilidad con Grafana y Prometheus, pruebas de integración y aseguramiento mediante tokens.
 
