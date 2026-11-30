@@ -362,3 +362,128 @@ Todavía no hay planning. Lo que sigue es la intención del sprint, no un compro
 - Corregir bugs que el Sonar de EAV08 ya muestra en `backendbank`. El punto de partida son los 2 issues de seguridad en severidad Blocker, y después los de confiabilidad y mantenibilidad. Cada corrección se demuestra volviendo a mirar ese análisis.
 - Definir en la planning 3 o 4 historias de usuario. Aún no están escritas.
 - Intentar un frontend hecho con IA para el demo, de modo que las APIs de este backend se puedan mostrar desde una pantalla y no solo con peticiones sueltas.
+
+El código de este sprint es el de BackendBank, traído a este repositorio. La conexión de Sonar no cambia: sigue siendo la que el sprint 2 deja documentada arriba. Lo que se agrega aquí responde a los lineamientos del sprint: refinamiento de APIs, contenedores y orquestación, observabilidad con Grafana y Prometheus, pruebas de integración y aseguramiento mediante tokens.
+
+## Refinamiento de APIs
+
+Las operaciones de cuenta dejan de recibir el UUID del cliente en el cuerpo. La identidad sale del token de `POST /clientes/ingreso`. Crear una cuenta ya no pide `idCliente`. Consultar el saldo y bloquear piden solo la cuenta y el motivo. Actualizar un cliente y cambiar su estado tampoco envían `actualizadoPor`: el administrador viaja en `Authorization`.
+
+Entran los movimientos de dinero. El depósito es de dos pasos, para mostrar al propietario antes de afectar el saldo. El retiro y la transferencia quedan en la misma cuenta y dejan rastro en `transacciones` y `eventos_transaccion`. El retiro, además, se guarda en `retiros`. El esquema está en [`base de datos/schema.sql`](./base%20de%20datos/schema.sql).
+
+`CorsConfig` abre el API al frontend desplegado, y acepta el encabezado `Authorization`.
+
+Todas responden JSON bajo `http://localhost:8080`. Donde el lineamiento pide token, el encabezado es `Authorization: Bearer <token>`.
+
+### POST /cuentas
+
+Abre una cuenta en ceros para el cliente del token. Máximo tres cuentas activas. El cuerpo va vacío.
+
+Respuesta `201`: `idCuenta`, `numeroCuenta`, `idCliente`, `estado`, `saldo`, `mensaje`. Sin token vigente: `401`, con el mensaje `debe ingresar de nuevo`. Perfil bloqueado, inactivo o con el máximo de cuentas: `403`. Fallo al reservar el número: `503`.
+
+### POST /cuentas/saldo
+
+```json
+{ "idCuenta": "uuid-de-la-cuenta" }
+```
+
+Respuesta `200` con el saldo de una cuenta del cliente autenticado. Cuenta bloqueada o inactiva: `403`. Cuenta de otro cliente o inexistente: `404`. Saldo no disponible: `503`.
+
+### POST /cuentas/bloqueo
+
+`motivo` acepta `pérdida`, `perdida` o `fraude`.
+
+```json
+{
+  "idCuenta": "uuid-de-la-cuenta",
+  "motivo": "fraude"
+}
+```
+
+Respuesta `200`: estado `bloqueado`, `operacionesSuspendidas` y el motivo. Si ya estaba bloqueada, responde `200` e informa que el bloqueo ya existía. Cuenta inactiva: `403`.
+
+### POST /cuentas/deposito
+
+Prepara el depósito y no mueve el saldo. Devuelve el propietario para que quien opera confirme.
+
+```json
+{
+  "numeroCuenta": "0001234567",
+  "monto": 7.25
+}
+```
+
+Respuesta `200`: `numeroCuenta`, `nombrePropietario`, `monto` y el mensaje `confirme el depósito`. Cuenta inexistente: `404`. Cuenta inactiva o bloqueada: `403`. Monto cero o negativo: `400`. Sin identificación: `401`.
+
+### POST /cuentas/deposito/confirmacion
+
+El mismo cuerpo del paso anterior. Respuesta `201`: `idTransaccion`, `numeroCuenta`, `nombrePropietario`, `monto`, `saldo` y la constancia. El saldo de la cuenta destino sube y queda una transacción en estado `aprobado`.
+
+### POST /cuentas/retiro
+
+```json
+{
+  "numeroCuenta": "0001234567",
+  "monto": 5.00
+}
+```
+
+Respuesta `200`: `idRetiro`, `numeroCuenta`, `monto`, `saldo`. El monto tiene que ser mayor que cero y no puede pasar el saldo. La cuenta tiene que ser del cliente del token.
+
+### POST /cuentas/transferencia
+
+```json
+{
+  "numeroCuentaOrigen": "0001234567",
+  "numeroCuentaDestino": "0007654321",
+  "monto": 10.00
+}
+```
+
+Respuesta `200`: `idTransaccion`, las dos cuentas, `monto`, `saldoOrigen`. La cuenta origen es del cliente autenticado. Origen y destino no pueden ser la misma cuenta.
+
+### PUT /clientes/{id} y PATCH /clientes/{id}/estado
+
+El cuerpo de la actualización lleva nombre comercial, razón social, email y teléfono. El cambio de estado lleva `estado` y `motivo`. En los dos, el administrador es el del token, y tiene que estar activo y con rol `ADMINISTRADOR`. Sin sesión vigente: `401`. Quien no es administrador: `403`.
+
+`POST /clientes` y `POST /clientes/ingreso` siguen abiertos: el primero registra y el segundo entrega el token. `POST /cuentas/estado` sigue identificando con usuario y contraseña, como quedó documentado en el sprint 2.
+
+## Aseguramiento mediante tokens
+
+`POST /clientes/ingreso` firma un token HMAC-SHA256 con `TokenService`. El payload lleva el id del cliente, el usuario, el rol y la expiración (60 minutos, `seguridad.jwt.expiracion-minutos`). El secreto entra por `JWT_SECRET`.
+
+Las operaciones que mueven o administran datos llaman a `TokenService.validar` a través de `clienteAutenticado` o `exigirAdministrador`. El encabezado acepta el valor pelado o con el prefijo `Bearer`. Un token ausente, mal formado, con firma distinta o vencido responde `401` y el mensaje `debe ingresar de nuevo`. En el depósito, la misma falta de identificación responde `debe identificarse para continuar`.
+
+Con eso se cierra el hueco que el sprint 2 dejó en A01 y A07: conocer el UUID de un cliente ya no alcanza para abrir una cuenta, ver un saldo, bloquear, depositar, retirar o transferir. Conocer el UUID de un administrador ya no alcanza para editar un perfil. La cuenta sobre la que se opera tiene que pertenecer al cliente del token.
+
+## Pruebas de integración
+
+Las pruebas levantan el contexto de Spring (`@SpringBootTest`), entran por HTTP con MockMvc y persisten en H2. No mockean el servicio ni el repositorio: recorren controlador, reglas y base.
+
+El flujo de dinero queda en cuatro clases:
+
+- `DepositarDineroTest` prepara el depósito, confirma, y comprueba que el saldo solo cambia en la confirmación.
+- `RetirarDineroTest` retira de una cuenta propia, rechaza monto cero o negativo, rechaza la cuenta de otro cliente y rechaza la petición sin sesión.
+- `TransferirDineroTest` mueve saldo entre dos cuentas y rechaza monto inválido, saldo insuficiente, origen ajena, destino inexistente o bloqueado, la misma cuenta y la falta de sesión.
+- `IntegrarMovimientosTest` confirma un depósito y después retira el mismo monto sobre esa cuenta. También comprueba que un monto ausente no crea transacción ni mueve el saldo.
+
+Las pruebas de crear cuenta, saldo, bloqueo, estado y registro quedaron alineadas con el token. `./mvnw verify` las ejecuta. El workflow de GitHub Actions del sprint 2 sigue corriendo ese mismo `verify` en cada push.
+
+## Contenedores y orquestación
+
+El `Dockerfile` del sprint 2 sigue construyendo la imagen de la aplicación. La orquestación está en [`docker-compose.yml`](docker-compose.yml). Un solo `docker compose up --build` levanta cuatro servicios:
+
+| Servicio | Rol | Puerto |
+| --- | --- | --- |
+| `postgres` | PostgreSQL 16 con la base `backendbank` | 5432 |
+| `backendbank` | La API, construida con el `Dockerfile` | 8080 |
+| `prometheus` | Raspa `/actuator/prometheus` | 9090 |
+| `grafana` | Tablero del proceso y de las peticiones | 3000 |
+
+La aplicación espera a que Postgres responda. La URL de la base, el usuario, la clave y el secreto del token entran por variables de entorno, igual que en el despliegue de un solo contenedor. Grafana entra con `admin` / `admin`.
+
+## Observabilidad con Grafana y Prometheus
+
+La aplicación expone Actuator. En `application.properties` quedan visibles `health`, `info` y `prometheus`. Micrometer publica las métricas en `http://localhost:8080/actuator/prometheus`.
+
+Prometheus, con [`observabilidad/prometheus.yml`](observabilidad/prometheus.yml), lee ese endpoint cada 15 segundos dentro de la red de Compose. Grafana aprovisiona sola el datasource y el tablero `BackendBank`: proceso arriba, tiempo en marcha, memoria de la JVM, peticiones por segundo y latencia p95. El tablero está en `observabilidad/grafana/dashboards/backendbank.json`. Se abre en `http://localhost:3000`, carpeta BackendBank.
